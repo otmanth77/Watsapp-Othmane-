@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "509633790692",
+    "project_id": "watsapp-othmane",
+    "storage_bucket": "watsapp-othmane.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:509633790692:android:daec2719122fe74c11e2f1",
+        "android_client_info": {
+          "package_name": "com.othman.whatsappothman.v21"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyArYd_NvYcBC4SUSf6J66dgCzocXtZsioM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -36,6 +36,7 @@ jobs:
           mkdir -p www
           cp app.html www/index.html
           cp firebase-auth.js www/
+          npx esbuild firebase-auth.js --bundle --format=esm --outfile=www/firebase-auth.js
           cp manifest.json sw.js logo.png hacker.jpg icon-192.png icon-512.png www/
           if [ -f registration-background.png ]; then
             cp registration-background.png www/

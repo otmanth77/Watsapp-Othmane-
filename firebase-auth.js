@@ -1,9 +1,10 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
+import { FirebaseAuthentication } from "@capacitor-firebase/authentication";
 
 import {
   getAuth,
-  RecaptchaVerifier,
-  signInWithPhoneNumber,
+  PhoneAuthProvider,
+  signInWithCredential,
   onAuthStateChanged,
   signOut
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
@@ -179,12 +180,13 @@ window.sendChatMessage = async function(text) {
 
 auth.languageCode = "ar";
 
+
 const form = document.getElementById("registrationForm");
 const screen = document.getElementById("registrationScreen");
 const submit = document.getElementById("regSubmit");
 
-let verifier = null;
-let confirmation = null;
+let verificationId = null;
+let phoneCodeListener = null;
 let registrationInProgress = false;
 
 onAuthStateChanged(auth, async user => {
@@ -219,7 +221,6 @@ const verifyConfirmButton = document.getElementById("verifyConfirmButton");
 const verifyResendButton = document.getElementById("verifyResendButton");
 const verifyChangePhoneButton = document.getElementById("verifyChangePhoneButton");
 const verifyCountdown = document.getElementById("verifyCountdown");
-const verifyCaptchaContainer = document.getElementById("verify-recaptcha-container");
 const codeInputs = [...verificationScreen.querySelectorAll(".verify-code")];
 
 let pendingPhone = "";
@@ -251,7 +252,6 @@ function startResendCountdown() {
       verifyResendButton.disabled = false;
       return;
     }
-
     resendSeconds--;
   };
 
@@ -288,6 +288,17 @@ codeInputs.forEach((input, index) => {
   });
 });
 
+async function preparePhoneListener() {
+  if (!phoneCodeListener) {
+    phoneCodeListener = await FirebaseAuthentication.addListener(
+      "phoneCodeSent",
+      event => {
+        verificationId = event.verificationId;
+      }
+    );
+  }
+}
+
 verifyConfirmButton.addEventListener("click", async () => {
   const code = codeInputs.map(input => input.value).join("");
 
@@ -296,15 +307,20 @@ verifyConfirmButton.addEventListener("click", async () => {
     return;
   }
 
-  if (!confirmation) {
-    message("اطلب رمز تحقق جديد أولاً.");
+  if (!verificationId) {
+    message("لم يصل معرف التحقق. اطلب الرمز من جديد.");
     return;
   }
 
   verifyConfirmButton.disabled = true;
 
   try {
-    const result = await confirmation.confirm(code);
+    const credential = PhoneAuthProvider.credential(
+      verificationId,
+      code
+    );
+
+    const result = await signInWithCredential(auth, credential);
     const uid = result.user.uid;
 
     if (result.user.phoneNumber !== pendingPhone) {
@@ -328,8 +344,9 @@ verifyConfirmButton.addEventListener("click", async () => {
 
     clearInterval(countdownTimer);
     message("تم تأكيد رقم الهاتف وإنشاء الحساب بنجاح.");
+
     registrationInProgress = false;
-    confirmation = null;
+    verificationId = null;
     verificationScreen.style.display = "none";
     screen.style.display = "none";
 
@@ -347,13 +364,12 @@ verifyConfirmButton.addEventListener("click", async () => {
 
     await signOut(auth).catch(() => {});
     registrationInProgress = false;
-    confirmation = null;
-    verifier?.clear();
-    verifier = null;
+    verificationId = null;
     clearInterval(countdownTimer);
     verificationScreen.style.display = "none";
     screen.style.display = "flex";
     submit.disabled = false;
+
     message("تعذر حفظ الحساب أو تأكيد الرقم. حاول التسجيل من جديد.");
   }
 });
@@ -364,21 +380,19 @@ verifyResendButton.addEventListener("click", async () => {
   verifyResendButton.disabled = true;
 
   try {
-    verifier?.clear();
-    verifier = null;
-    verifyCaptchaContainer.innerHTML = "";
+    verificationId = null;
 
-    verifier = new RecaptchaVerifier(auth, "verify-recaptcha-container", {
-      size: "invisible"
+    await FirebaseAuthentication.signInWithPhoneNumber({
+      phoneNumber: pendingPhone,
+      resendCode: true,
+      timeout: 60,
+      skipNativeAuth: true
     });
-
-    await verifier.render();
-    confirmation = await signInWithPhoneNumber(auth, pendingPhone, verifier);
 
     codeInputs.forEach(input => input.value = "");
     codeInputs[0]?.focus();
     startResendCountdown();
-    message("تم إرسال رمز جديد إلى هاتفك.");
+    message("تم طلب إرسال رمز جديد إلى هاتفك.");
 
   } catch (error) {
     console.error(error);
@@ -389,12 +403,10 @@ verifyResendButton.addEventListener("click", async () => {
 
 verifyChangePhoneButton.addEventListener("click", () => {
   clearInterval(countdownTimer);
-  verifier?.clear();
-  verifier = null;
-  confirmation = null;
+  verificationId = null;
   pendingPhone = "";
   pendingLanguage = "";
-  verifyCaptchaContainer.innerHTML = "";
+
   codeInputs.forEach(input => input.value = "");
   verificationScreen.style.display = "none";
   screen.style.display = "flex";
@@ -406,7 +418,7 @@ form.addEventListener("submit", async event => {
   event.preventDefault();
   event.stopImmediatePropagation();
 
-  if (confirmation) {
+  if (verificationId) {
     showVerificationPage();
     return;
   }
@@ -417,6 +429,7 @@ form.addEventListener("submit", async event => {
   const terms = document.getElementById("regTerms").checked;
 
   phone = phone.replace(/[\s()-]/g, "");
+
   if (country === "+212" && phone.startsWith("0")) {
     phone = phone.slice(1);
   }
@@ -434,36 +447,25 @@ form.addEventListener("submit", async event => {
   pendingLanguage = language;
 
   try {
-    let captchaBox = document.getElementById("recaptcha-container");
+    await preparePhoneListener();
 
-    if (!captchaBox) {
-      captchaBox = document.createElement("div");
-      captchaBox.id = "recaptcha-container";
-      captchaBox.style.margin = "15px auto";
-      form.appendChild(captchaBox);
-    }
+    verificationId = null;
 
-    if (!verifier) {
-      verifier = new RecaptchaVerifier(auth, "recaptcha-container", {
-        size: "invisible"
-      });
-      await verifier.render();
-    }
+    await FirebaseAuthentication.signInWithPhoneNumber({
+      phoneNumber: fullPhone,
+      timeout: 60,
+      skipNativeAuth: true
+    });
 
-    confirmation = await signInWithPhoneNumber(auth, fullPhone, verifier);
-
-    verifier.clear();
-    verifier = null;
     showVerificationPage();
-    message("تم إرسال رمز التحقق إلى هاتفك.");
+    message("تم طلب إرسال رمز التحقق إلى هاتفك.");
 
   } catch (error) {
     console.error(error);
-    confirmation = null;
-    verifier?.clear();
-    verifier = null;
+    verificationId = null;
     registrationInProgress = false;
     submit.disabled = false;
+
     message("فشل إرسال SMS: " + (error.code || error.message || "خطأ غير معروف"));
   }
 }, true);
