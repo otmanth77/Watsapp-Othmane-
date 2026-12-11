@@ -550,6 +550,21 @@ nav button:hover {
   </div>
 
   <form class="reg-form" id="registrationForm">
+    <label class="reg-label" for="regName">الاسم الكامل</label>
+    <input class="reg-input" id="regName" type="text"
+      required maxlength="60" placeholder="الاسم ديالك">
+
+    <label class="reg-label" for="regUsername">اسم المستخدم</label>
+    <input class="reg-input" id="regUsername" type="text"
+      required maxlength="25" placeholder="مثال: othman123"
+      autocomplete="username" dir="ltr">
+
+
+    <label class="reg-label" for="regPassword">كلمة المرور</label>
+    <input class="reg-input" id="regPassword" type="password"
+      required minlength="8" autocomplete="new-password"
+      placeholder="8 أحرف على الأقل">
+
     <label class="reg-label" for="regPhone">رقم الهاتف</label>
     <div class="phone-row">
       <select class="reg-input" id="regCountry">
@@ -577,13 +592,18 @@ nav button:hover {
       أوافق على شروط الاستخدام وسياسة الخصوصية
     </label>
 
+    <button id="authModeToggle" type="button"
+      style="background:none;border:1px solid #25d366;color:#25d366;padding:10px;border-radius:9px;width:100%;margin:10px 0">
+      عندك حساب؟ تسجيل الدخول
+    </button>
+
     <button class="reg-submit" id="regSubmit" type="submit" disabled>
       الدخول إلى واتساب عتمان
     </button>
 
     <div class="reg-note">
-      التسجيل هنا محلي على هذا الجهاز. تأكيد رقم الهاتف برسالة SMS
-      وربط الحسابات بين الأجهزة يحتاج إلى خادم خاص بالتطبيق.
+      التسجيل باسم المستخدم وكلمة المرور، بلا SMS وبلا Google. رقم الهاتف الذي تدخله سيظهر في ملفك
+      الشخصي ليتمكن المستخدمون من تبادله معك. الرقم غير موثّق.
     </div>
   </form>
 </div>
@@ -622,24 +642,63 @@ nav button:hover {
 
 <script>
 (function(){
-  const screen = document.getElementById('registrationScreen');
   const form = document.getElementById('registrationForm');
   const terms = document.getElementById('regTerms');
   const submit = document.getElementById('regSubmit');
+  const toggle = document.getElementById('authModeToggle');
+  let loginMode = false;
 
+  const registerFields = [
+    'regName', 'regPhone', 'regCountry', 'regLanguage', 'regTerms'
+  ];
+
+  function updateMode(){
+    document.querySelector('label[for="regName"]').style.display = loginMode ? 'none' : '';
+    document.getElementById('regName').style.display = loginMode ? 'none' : '';
+    document.querySelector('label[for="regPhone"]').style.display = loginMode ? 'none' : '';
+    document.querySelector('.phone-row').style.display = loginMode ? 'none' : '';
+    document.querySelector('label[for="regLanguage"]').style.display = loginMode ? 'none' : '';
+    document.getElementById('regLanguage').style.display = loginMode ? 'none' : '';
+    document.querySelector('.reg-check').style.display = loginMode ? 'none' : '';
+
+    document.getElementById('regName').required = !loginMode;
+    document.getElementById('regPhone').required = !loginMode;
+    terms.required = !loginMode;
+
+    document.getElementById('regPassword').autocomplete =
+      loginMode ? 'current-password' : 'new-password';
+
+    submit.textContent = loginMode ? 'تسجيل الدخول' : 'إنشاء الحساب';
+    toggle.textContent = loginMode
+      ? 'ما عندكش حساب؟ إنشاء حساب جديد'
+      : 'عندك حساب؟ تسجيل الدخول';
+
+    checkForm();
+  }
 
   function checkForm(){
-    submit.disabled = !(
-      terms.checked &&
-      document.getElementById('regPhone').value.trim()
-    );
+    const username = document.getElementById('regUsername').value.trim();
+    const password = document.getElementById('regPassword').value;
+    const valid = username.length >= 3 &&
+      password.length >= 8 &&
+      (loginMode || (
+        terms.checked &&
+        document.getElementById('regPhone').value.trim() &&
+        document.getElementById('regName').value.trim().length >= 2
+      ));
+    submit.disabled = !valid;
   }
+
+  toggle.addEventListener('click', () => {
+    loginMode = !loginMode;
+    window.authLoginMode = loginMode;
+    updateMode();
+  });
 
   form.addEventListener('input', checkForm);
   terms.addEventListener('change', checkForm);
-
-
-
+  window.authLoginMode = false;
+  updateMode();
 })();
 </script>
 

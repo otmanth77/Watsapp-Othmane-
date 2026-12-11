@@ -1,18 +1,13 @@
+import { CapacitorUpdater } from "@capgo/capacitor-updater";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
-import { FirebaseAuthentication } from "@capacitor-firebase/authentication";
-
 import {
-  getAuth,
-  PhoneAuthProvider,
-  signInWithCredential,
-  onAuthStateChanged,
-  signOut
+  getAuth, onAuthStateChanged, EmailAuthProvider,
+  createUserWithEmailAndPassword, signInWithEmailAndPassword,
+  linkWithCredential, deleteUser
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
-
 import {
-  getFirestore, doc, runTransaction, getDoc,
-  setDoc, collection, addDoc, query, orderBy,
-  onSnapshot, serverTimestamp
+  getFirestore, doc, runTransaction, getDoc, setDoc,
+  collection, addDoc, query, orderBy, onSnapshot, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -27,21 +22,227 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
+auth.languageCode = "ar";
 
+const form = document.getElementById("registrationForm");
+const screen = document.getElementById("registrationScreen");
+const submit = document.getElementById("regSubmit");
+
+let registrationInProgress = false;
+let activeChatId = null;
+let unsubscribeChat = null;
+
+function message(text) {
+  alert(text);
+}
+
+function normalizePhone() {
+  const country = document.getElementById("regCountry").value;
+  let phone = document.getElementById("regPhone").value.trim();
+  phone = phone.replace(/[\s()-]/g, "");
+  if (country === "+212" && phone.startsWith("0")) phone = phone.slice(1);
+  return country + phone;
+}
+
+function validUsername(username) {
+  return /^[a-z0-9_.-]{3,25}$/.test(username);
+}
+
+/* عنوان داخلي للحساب؛ لا يحتاج المستخدم إلى معرفته */
+function internalEmail(username) {
+  return username + "@watsapp-othmane.firebaseapp.com";
+}
+
+onAuthStateChanged(auth, async user => {
+  if (registrationInProgress) return;
+
+  if (!user || user.isAnonymous) {
+    screen.style.display = "flex";
+
+    if (user?.isAnonymous) {
+      try {
+        const snap = await getDoc(doc(db, "users", user.uid));
+        if (snap.exists()) {
+          const data = snap.data();
+          document.getElementById("regName").value = data.name || "";
+          document.getElementById("regUsername").value = data.username || "";
+          document.getElementById("regPhone").value =
+            (data.phone || "").replace(/^\+\d{1,3}/, "");
+        }
+      } catch (e) {
+        console.warn("Profile prefill:", e);
+      }
+    }
+    return;
+  }
+
+  try {
+    const profile = await getDoc(doc(db, "users", user.uid));
+    screen.style.display = profile.exists() ? "none" : "flex";
+  } catch (error) {
+    console.error("Auth state:", error);
+    screen.style.display = "flex";
+  }
+});
+
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  event.stopImmediatePropagation();
+
+  if (registrationInProgress) return;
+
+  const name = document.getElementById("regName").value.trim();
+  const username = document.getElementById("regUsername").value
+    .trim().toLowerCase().replace(/^@/, "");
+  const password = document.getElementById("regPassword").value;
+  const loginMode = window.authLoginMode === true;
+
+  if (!validUsername(username)) {
+    message("اسم المستخدم خاصو يكون من 3 حتى 25 حرف، ويقبل الحروف والأرقام و . _ -");
+    return;
+  }
+
+  if (password.length < 8) {
+    message("كلمة المرور خاصها تكون 8 أحرف على الأقل.");
+    return;
+  }
+
+  if (!loginMode) {
+    const phone = normalizePhone();
+    const terms = document.getElementById("regTerms").checked;
+
+    if (name.length < 2 || name.length > 60) {
+      message("الاسم خاصو يكون بين 2 و60 حرف.");
+      return;
+    }
+    if (!/^\+[1-9]\d{7,14}$/.test(phone)) {
+      message("دخل رقم هاتف صحيح مع رمز الدولة.");
+      return;
+    }
+    if (!terms) {
+      message("خاصك توافق على شروط الاستخدام.");
+      return;
+    }
+  }
+
+  registrationInProgress = true;
+  submit.disabled = true;
+  submit.textContent = loginMode ? "جاري تسجيل الدخول..." : "جاري إنشاء الحساب...";
+
+  let newlyCreatedUser = null;
+
+  try {
+    if (loginMode) {
+      const usernameSnap = await getDoc(doc(db, "usernames", username));
+      if (!usernameSnap.exists()) {
+        throw new Error("USER_NOT_FOUND");
+      }
+
+      await signInWithEmailAndPassword(
+        auth, internalEmail(username), password
+      );
+
+      screen.style.display = "none";
+      message("مرحبا بك، تم تسجيل الدخول بنجاح.");
+      return;
+    }
+
+    const phone = normalizePhone();
+    const language = document.getElementById("regLanguage").value;
+    const usernameRef = doc(db, "usernames", username);
+
+    const existingUsername = await getDoc(usernameRef);
+    if (existingUsername.exists() &&
+        existingUsername.data().uid !== auth.currentUser?.uid) {
+      throw new Error("USERNAME_TAKEN");
+    }
+
+    const credential = EmailAuthProvider.credential(
+      internalEmail(username), password
+    );
+
+    let user = auth.currentUser;
+
+    if (user?.isAnonymous) {
+      const result = await linkWithCredential(user, credential);
+      user = result.user;
+    } else if (!user) {
+      const result = await createUserWithEmailAndPassword(
+        auth, internalEmail(username), password
+      );
+      user = result.user;
+      newlyCreatedUser = user;
+    } else {
+      throw new Error("ACCOUNT_ALREADY_SIGNED_IN");
+    }
+
+    const uid = user.uid;
+    const userRef = doc(db, "users", uid);
+    const profileRef = doc(db, "publicProfiles", uid);
+
+    await runTransaction(db, async transaction => {
+      const usernameSnap = await transaction.get(usernameRef);
+
+      if (usernameSnap.exists() && usernameSnap.data().uid !== uid) {
+        throw new Error("USERNAME_TAKEN");
+      }
+
+      const profile = { name, username, phone, language };
+      transaction.set(userRef, profile);
+      transaction.set(profileRef, profile);
+      if (!usernameSnap.exists()) {
+        transaction.set(usernameRef, { uid });
+      }
+    });
+
+    screen.style.display = "none";
+    message("مرحبا بك " + name + "، تم إنشاء حسابك بنجاح.");
+
+  } catch (error) {
+    console.error("Authentication:", error);
+
+    if (newlyCreatedUser) {
+      try { await deleteUser(newlyCreatedUser); } catch (_) {}
+    }
+
+    if (error.message === "USERNAME_TAKEN") {
+      message("اسم المستخدم مستعمل من قبل. اختار اسماً آخر.");
+    } else if (error.message === "USER_NOT_FOUND") {
+      message("اسم المستخدم غير موجود.");
+    } else if (error.code === "auth/operation-not-allowed") {
+      message("خاص تفعيل تسجيل الدخول بالبريد الإلكتروني وكلمة المرور في Firebase.");
+    } else if (error.code === "auth/email-already-in-use") {
+      message("هاد الحساب موجود من قبل. استعمل تسجيل الدخول.");
+    } else if (error.code === "auth/invalid-credential" ||
+               error.code === "auth/wrong-password" ||
+               error.code === "auth/user-not-found") {
+      message("اسم المستخدم أو كلمة المرور غير صحيحة.");
+    } else if (error.code === "auth/weak-password") {
+      message("كلمة المرور ضعيفة. استعمل 8 أحرف على الأقل.");
+    } else {
+      message("تعذر إتمام العملية: " + (error.code || error.message));
+    }
+  } finally {
+    registrationInProgress = false;
+    submit.disabled = false;
+    submit.textContent = window.authLoginMode
+      ? "تسجيل الدخول" : "إنشاء الحساب";
+  }
+}, true);
+
+/* البحث عن المستخدمين */
 window.searchRegisteredUser = async function () {
   const input = document.getElementById("userSearchInput");
   const resultBox = document.getElementById("userSearchResult");
   const username = input.value.trim().toLowerCase().replace(/^@/, "");
-
   resultBox.textContent = "";
 
-  if (!auth.currentUser) {
+  if (!auth.currentUser || auth.currentUser.isAnonymous) {
     resultBox.textContent = "خاصك تسجل الدخول أولاً.";
     return;
   }
-
-  if (!/^[a-z0-9_.-]{3,25}$/.test(username)) {
-    resultBox.textContent = "دخل اسم مستخدم صحيح من 3 حتى 25 حرف.";
+  if (!validUsername(username)) {
+    resultBox.textContent = "دخل اسم مستخدم صحيح.";
     return;
   }
 
@@ -49,59 +250,54 @@ window.searchRegisteredUser = async function () {
 
   try {
     const usernameSnap = await getDoc(doc(db, "usernames", username));
-
     if (!usernameSnap.exists()) {
       resultBox.textContent = "ما لقيناش مستخدم بهاد الاسم.";
       return;
     }
 
     const uid = usernameSnap.data().uid;
-
     if (uid === auth.currentUser.uid) {
       resultBox.textContent = "هاد اسم المستخدم ديالك.";
       return;
     }
 
     const profileSnap = await getDoc(doc(db, "publicProfiles", uid));
-
     if (!profileSnap.exists()) {
-      resultBox.textContent = "الملف العام ديال المستخدم غير موجود.";
+      resultBox.textContent = "الملف الشخصي غير موجود.";
       return;
     }
 
     const profile = profileSnap.data();
-    resultBox.textContent = "";
-
     const name = document.createElement("div");
     name.textContent = profile.name || "مستخدم";
     name.style.fontWeight = "bold";
 
     const handle = document.createElement("div");
-    handle.textContent = "@" + (profile.username || username);
+    handle.textContent = "@" + profile.username;
 
-    resultBox.appendChild(name);
-    resultBox.appendChild(handle);
+    const phone = document.createElement("div");
+    phone.textContent = "📞 " + (profile.phone || "غير متوفر");
+    phone.style.marginTop = "7px";
 
-    const openButton = document.createElement("button");
-    openButton.textContent = "فتح المحادثة";
-    openButton.style.cssText = "display:block;margin-top:12px;padding:12px;background:#25d366;color:#063b2b;border:0;border-radius:10px;font-weight:bold";
-    openButton.onclick = () => window.openPrivateChat(uid, profile.name || "مستخدم");
-    resultBox.appendChild(openButton);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "فتح المحادثة";
+    button.style.cssText =
+      "display:block;margin-top:12px;padding:12px;background:#25d366;color:#063b2b;border:0;border-radius:10px;font-weight:bold";
+    button.onclick = () => window.openPrivateChat(uid, profile.name || "مستخدم");
 
+    resultBox.replaceChildren(name, handle, phone, button);
   } catch (error) {
-    console.error("User search error:", error);
+    console.error("Search:", error);
     resultBox.textContent = "وقع مشكل فالبحث. حاول مرة أخرى.";
   }
 };
 
-
-
-let activeChatId = null;
-let unsubscribeChat = null;
-
+/* فتح محادثة خاصة */
 window.openPrivateChat = async function(uid, name) {
-  if (!auth.currentUser) {
-    alert("خاصك تسجل الدخول أولاً.");
+  if (!auth.currentUser || auth.currentUser.isAnonymous ||
+      !uid || uid === auth.currentUser.uid) {
+    message("ما يمكنش فتح هاد المحادثة.");
     return;
   }
 
@@ -120,7 +316,6 @@ window.openPrivateChat = async function(uid, name) {
 
     activeChatId = chatId;
     window.activeChatId = chatId;
-
     document.getElementById("conversation").style.display = "flex";
     document.querySelector("#conversation header span").textContent = name;
 
@@ -136,336 +331,60 @@ window.openPrivateChat = async function(uid, name) {
       snapshot.forEach(item => {
         const data = item.data();
         const row = document.createElement("div");
-        row.style.cssText = "padding:10px;margin:7px;background:" +
+        row.style.cssText =
+          "padding:10px;margin:7px;background:" +
           (data.senderId === auth.currentUser.uid ? "#075e54" : "#263b43") +
           ";border-radius:10px;max-width:85%;overflow-wrap:anywhere";
 
         const content = document.createElement("div");
-        content.textContent = data.text;
+        content.textContent = data.text || "";
         row.appendChild(content);
 
         const time = document.createElement("small");
         time.style.cssText = "display:block;text-align:left;opacity:.7;margin-top:5px";
         time.textContent = data.createdAt?.toDate
-          ? data.createdAt.toDate().toLocaleTimeString("ar-MA", {hour:"2-digit",minute:"2-digit"})
+          ? data.createdAt.toDate().toLocaleTimeString("ar-MA", {
+              hour: "2-digit", minute: "2-digit"
+            })
           : "الآن";
-        row.appendChild(time);
 
+        row.appendChild(time);
         box.appendChild(row);
       });
-
       box.scrollTop = box.scrollHeight;
     }, error => {
-      console.error("Chat listener:", error);
-      alert("تعذر تحميل الرسائل. تحقق من اتصال الإنترنت والصلاحيات.");
+      console.error("Messages listener:", error);
+      message("تعذر تحميل الرسائل. تحقق من قواعد Firestore.");
     });
-
   } catch (error) {
     console.error("Open chat:", error);
-    alert("ما قدرناش نفتحو المحادثة. حاول مرة أخرى.");
+    message("ما قدرناش نفتحو المحادثة: " + (error.code || error.message));
   }
 };
 
+/* إرسال الرسائل النصية */
 window.sendChatMessage = async function(text) {
-  if (!auth.currentUser || !activeChatId) {
-    throw new Error("خاصك تختار مستخدماً قبل إرسال الرسائل.");
+  if (!auth.currentUser || auth.currentUser.isAnonymous || !activeChatId) {
+    throw new Error("اختار مستخدماً وافتح المحادثة أولاً.");
+  }
+
+  const cleanText = String(text || "").trim();
+  if (!cleanText || cleanText.length > 5000) {
+    throw new Error("الرسالة فارغة أو طويلة بزاف.");
   }
 
   await addDoc(collection(db, "chats", activeChatId, "messages"), {
     senderId: auth.currentUser.uid,
-    text: text,
+    text: cleanText,
     createdAt: serverTimestamp()
   });
 };
 
-auth.languageCode = "ar";
-
-
-const form = document.getElementById("registrationForm");
-const screen = document.getElementById("registrationScreen");
-const submit = document.getElementById("regSubmit");
-
-let verificationId = null;
-let phoneCodeListener = null;
-let registrationInProgress = false;
-
-onAuthStateChanged(auth, async user => {
-  if (registrationInProgress) return;
-
-  if (!user) {
-    screen.style.display = "block";
-    return;
-  }
-
-  try {
-    const profile = await getDoc(doc(db, "users", user.uid));
-    if (profile.exists()) {
-      screen.style.display = "none";
-    } else {
-      await signOut(auth);
-      screen.style.display = "block";
-    }
-  } catch (error) {
-    console.error(error);
-    screen.style.display = "block";
-  }
-});
-
-function message(text) {
-  alert(text);
+/* Capgo */
+try {
+  Promise.resolve(CapacitorUpdater.notifyAppReady())
+    .then(() => console.info("OTHMAN: App ready"))
+    .catch(error => console.warn("OTA:", error));
+} catch (error) {
+  console.warn("OTA:", error);
 }
-
-const verificationScreen = document.getElementById("verificationScreen");
-const verifyPhoneLabel = document.getElementById("verifyPhoneLabel");
-const verifyConfirmButton = document.getElementById("verifyConfirmButton");
-const verifyResendButton = document.getElementById("verifyResendButton");
-const verifyChangePhoneButton = document.getElementById("verifyChangePhoneButton");
-const verifyCountdown = document.getElementById("verifyCountdown");
-const codeInputs = [...verificationScreen.querySelectorAll(".verify-code")];
-
-let pendingPhone = "";
-let pendingLanguage = "";
-let countdownTimer = null;
-let resendSeconds = 30;
-
-function showVerificationPage() {
-  screen.style.display = "none";
-  verificationScreen.style.display = "flex";
-  verifyPhoneLabel.textContent = pendingPhone;
-  codeInputs.forEach(input => input.value = "");
-  codeInputs[0]?.focus();
-  startResendCountdown();
-}
-
-function startResendCountdown() {
-  clearInterval(countdownTimer);
-  resendSeconds = 30;
-  verifyResendButton.disabled = true;
-
-  const update = () => {
-    verifyCountdown.textContent =
-      `يمكنك طلب رمز جديد بعد 00:${String(resendSeconds).padStart(2, "0")}`;
-
-    if (resendSeconds <= 0) {
-      clearInterval(countdownTimer);
-      verifyCountdown.textContent = "يمكنك طلب رمز جديد الآن.";
-      verifyResendButton.disabled = false;
-      return;
-    }
-    resendSeconds--;
-  };
-
-  update();
-  countdownTimer = setInterval(update, 1000);
-}
-
-codeInputs.forEach((input, index) => {
-  input.addEventListener("input", () => {
-    input.value = input.value.replace(/\D/g, "").slice(-1);
-    if (input.value && index < codeInputs.length - 1) {
-      codeInputs[index + 1].focus();
-    }
-  });
-
-  input.addEventListener("keydown", event => {
-    if (event.key === "Backspace" && !input.value && index > 0) {
-      codeInputs[index - 1].focus();
-    }
-  });
-
-  input.addEventListener("paste", event => {
-    const pasted = (event.clipboardData || window.clipboardData)
-      .getData("text").replace(/\D/g, "").slice(0, 6);
-
-    if (!pasted) return;
-    event.preventDefault();
-
-    pasted.split("").forEach((digit, i) => {
-      if (codeInputs[i]) codeInputs[i].value = digit;
-    });
-
-    codeInputs[Math.min(pasted.length, 5)].focus();
-  });
-});
-
-async function preparePhoneListener() {
-  if (!phoneCodeListener) {
-    phoneCodeListener = await FirebaseAuthentication.addListener(
-      "phoneCodeSent",
-      event => {
-        verificationId = event.verificationId;
-      }
-    );
-  }
-}
-
-verifyConfirmButton.addEventListener("click", async () => {
-  const code = codeInputs.map(input => input.value).join("");
-
-  if (!/^\d{6}$/.test(code)) {
-    message("أدخل رمز التحقق المكوّن من 6 أرقام.");
-    return;
-  }
-
-  if (!verificationId) {
-    message("لم يصل معرف التحقق. اطلب الرمز من جديد.");
-    return;
-  }
-
-  verifyConfirmButton.disabled = true;
-
-  try {
-    const credential = PhoneAuthProvider.credential(
-      verificationId,
-      code
-    );
-
-    const result = await signInWithCredential(auth, credential);
-    const uid = result.user.uid;
-
-    if (result.user.phoneNumber !== pendingPhone) {
-      throw new Error("PHONE_MISMATCH");
-    }
-
-    await runTransaction(db, async transaction => {
-      transaction.set(doc(db, "users", uid), {
-        phone: pendingPhone,
-        language: pendingLanguage,
-        name: "",
-        username: ""
-      });
-
-      transaction.set(doc(db, "publicProfiles", uid), {
-        name: "",
-        username: "",
-        language: pendingLanguage
-      });
-    });
-
-    clearInterval(countdownTimer);
-    message("تم تأكيد رقم الهاتف وإنشاء الحساب بنجاح.");
-
-    registrationInProgress = false;
-    verificationId = null;
-    verificationScreen.style.display = "none";
-    screen.style.display = "none";
-
-  } catch (error) {
-    console.error(error);
-    verifyConfirmButton.disabled = false;
-
-    if (
-      error.code === "auth/invalid-verification-code" ||
-      error.code === "auth/code-expired"
-    ) {
-      message("الرمز غير صحيح أو انتهت صلاحيته. حاول مرة أخرى.");
-      return;
-    }
-
-    await signOut(auth).catch(() => {});
-    registrationInProgress = false;
-    verificationId = null;
-    clearInterval(countdownTimer);
-    verificationScreen.style.display = "none";
-    screen.style.display = "flex";
-    submit.disabled = false;
-
-    message("تعذر حفظ الحساب أو تأكيد الرقم. حاول التسجيل من جديد.");
-  }
-});
-
-verifyResendButton.addEventListener("click", async () => {
-  if (!pendingPhone || verifyResendButton.disabled) return;
-
-  verifyResendButton.disabled = true;
-
-  try {
-    verificationId = null;
-
-    await FirebaseAuthentication.signInWithPhoneNumber({
-      phoneNumber: pendingPhone,
-      resendCode: true,
-      timeout: 60,
-      skipNativeAuth: true
-    });
-
-    codeInputs.forEach(input => input.value = "");
-    codeInputs[0]?.focus();
-    startResendCountdown();
-    message("تم طلب إرسال رمز جديد إلى هاتفك.");
-
-  } catch (error) {
-    console.error(error);
-    verifyResendButton.disabled = false;
-    message("تعذر إعادة إرسال الرمز. حاول مرة أخرى.");
-  }
-});
-
-verifyChangePhoneButton.addEventListener("click", () => {
-  clearInterval(countdownTimer);
-  verificationId = null;
-  pendingPhone = "";
-  pendingLanguage = "";
-
-  codeInputs.forEach(input => input.value = "");
-  verificationScreen.style.display = "none";
-  screen.style.display = "flex";
-  submit.disabled = false;
-  registrationInProgress = false;
-});
-
-form.addEventListener("submit", async event => {
-  event.preventDefault();
-  event.stopImmediatePropagation();
-
-  if (verificationId) {
-    showVerificationPage();
-    return;
-  }
-
-  const country = document.getElementById("regCountry").value;
-  let phone = document.getElementById("regPhone").value.trim();
-  const language = document.getElementById("regLanguage").value;
-  const terms = document.getElementById("regTerms").checked;
-
-  phone = phone.replace(/[\s()-]/g, "");
-
-  if (country === "+212" && phone.startsWith("0")) {
-    phone = phone.slice(1);
-  }
-
-  const fullPhone = country + phone;
-
-  if (!terms || !/^\+[1-9]\d{7,14}$/.test(fullPhone)) {
-    message("تأكد من رقم الهاتف والموافقة على الشروط.");
-    return;
-  }
-
-  registrationInProgress = true;
-  submit.disabled = true;
-  pendingPhone = fullPhone;
-  pendingLanguage = language;
-
-  try {
-    await preparePhoneListener();
-
-    verificationId = null;
-
-    await FirebaseAuthentication.signInWithPhoneNumber({
-      phoneNumber: fullPhone,
-      timeout: 60,
-      skipNativeAuth: true
-    });
-
-    showVerificationPage();
-    message("تم طلب إرسال رمز التحقق إلى هاتفك.");
-
-  } catch (error) {
-    console.error(error);
-    verificationId = null;
-    registrationInProgress = false;
-    submit.disabled = false;
-
-    message("فشل إرسال SMS: " + (error.code || error.message || "خطأ غير معروف"));
-  }
-}, true);

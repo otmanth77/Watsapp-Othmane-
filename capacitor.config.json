@@ -8,6 +8,15 @@
       "providers": [
         "phone"
       ]
+    },
+    "CapacitorUpdater": {
+      "autoUpdate": "always",
+      "autoSplashscreen": true,
+      "keepUrlPathAfterReload": true,
+      "defaultChannel": "production"
+    },
+    "SplashScreen": {
+      "launchAutoHide": false
     }
   }
 }
