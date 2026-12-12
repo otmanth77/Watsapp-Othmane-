@@ -4,7 +4,8 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     function signedIn() {
-      return request.auth != null;
+      return request.auth != null
+        && request.auth.token.email_verified == true;
     }
 
     function validUsername(username) {
@@ -24,7 +25,8 @@ service cloud.firestore {
 
     function validPhone(phone) {
       return phone is string
-        && phone.matches('^\\+[1-9][0-9]{7,14}$');
+        && (phone == ''
+          || phone.matches('^\\+[1-9][0-9]{7,14}$'));
     }
 
     function validProfile(data) {

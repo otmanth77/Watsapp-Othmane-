@@ -3,7 +3,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/11.10.0/fireba
 import {
   getAuth, onAuthStateChanged, EmailAuthProvider,
   createUserWithEmailAndPassword, signInWithEmailAndPassword,
-  linkWithCredential, deleteUser
+  linkWithCredential, deleteUser, sendEmailVerification, reload, signOut
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
 import {
   getFirestore, doc, runTransaction, getDoc, setDoc,
@@ -39,6 +39,7 @@ function message(text) {
 function normalizePhone() {
   const country = document.getElementById("regCountry").value;
   let phone = document.getElementById("regPhone").value.trim();
+  if (!phone) return "";
   phone = phone.replace(/[\s()-]/g, "");
   if (country === "+212" && phone.startsWith("0")) phone = phone.slice(1);
   return country + phone;
@@ -48,10 +49,7 @@ function validUsername(username) {
   return /^[a-z0-9_.-]{3,25}$/.test(username);
 }
 
-/* عنوان داخلي للحساب؛ لا يحتاج المستخدم إلى معرفته */
-function internalEmail(username) {
-  return username + "@watsapp-othmane.firebaseapp.com";
-}
+
 
 onAuthStateChanged(auth, async user => {
   if (registrationInProgress) return;
@@ -88,38 +86,32 @@ onAuthStateChanged(auth, async user => {
 form.addEventListener("submit", async event => {
   event.preventDefault();
   event.stopImmediatePropagation();
-
   if (registrationInProgress) return;
 
+  const email = document.getElementById("regEmail").value.trim().toLowerCase();
   const name = document.getElementById("regName").value.trim();
-  const username = document.getElementById("regUsername").value
-    .trim().toLowerCase().replace(/^@/, "");
+  const username = document.getElementById("regUsername").value.trim().toLowerCase().replace(/^@/, "");
   const password = document.getElementById("regPassword").value;
   const loginMode = window.authLoginMode === true;
 
-  if (!validUsername(username)) {
-    message("اسم المستخدم خاصو يكون من 3 حتى 25 حرف، ويقبل الحروف والأرقام و . _ -");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    message("دخل Gmail صحيح.");
     return;
   }
-
   if (password.length < 8) {
     message("كلمة المرور خاصها تكون 8 أحرف على الأقل.");
     return;
   }
-
   if (!loginMode) {
-    const phone = normalizePhone();
-    const terms = document.getElementById("regTerms").checked;
-
+    if (!validUsername(username)) {
+      message("اسم المستخدم خاصو يكون من 3 حتى 25 حرف.");
+      return;
+    }
     if (name.length < 2 || name.length > 60) {
       message("الاسم خاصو يكون بين 2 و60 حرف.");
       return;
     }
-    if (!/^\+[1-9]\d{7,14}$/.test(phone)) {
-      message("دخل رقم هاتف صحيح مع رمز الدولة.");
-      return;
-    }
-    if (!terms) {
+    if (!document.getElementById("regTerms").checked) {
       message("خاصك توافق على شروط الاستخدام.");
       return;
     }
@@ -129,104 +121,108 @@ form.addEventListener("submit", async event => {
   submit.disabled = true;
   submit.textContent = loginMode ? "جاري تسجيل الدخول..." : "جاري إنشاء الحساب...";
 
-  let newlyCreatedUser = null;
-
   try {
-    if (loginMode) {
-      const usernameSnap = await getDoc(doc(db, "usernames", username));
-      if (!usernameSnap.exists()) {
-        throw new Error("USER_NOT_FOUND");
-      }
+    if (!loginMode) {
+      const usernameRef = doc(db, "usernames", username);
+      const existing = await getDoc(usernameRef);
+      if (existing.exists()) throw new Error("USERNAME_TAKEN");
 
-      await signInWithEmailAndPassword(
-        auth, internalEmail(username), password
-      );
+      const result = await createUserWithEmailAndPassword(auth, email, password);
+      const user = result.user;
 
-      screen.style.display = "none";
-      message("مرحبا بك، تم تسجيل الدخول بنجاح.");
+      localStorage.setItem("pendingGmailProfile", JSON.stringify({
+        uid: user.uid,
+        name,
+        username,
+        phone: normalizePhone(),
+        language: document.getElementById("regLanguage").value
+      }));
+
+      await sendEmailVerification(user);
+      await signOut(auth);
+
+      message("صيفطنا رابط تأكيد إلى Gmail ديالك. حل الرسالة واضغط على الرابط، ومن بعد رجع للتطبيق وسجل الدخول بنفس Gmail وكلمة المرور.");
       return;
     }
 
-    const phone = normalizePhone();
-    const language = document.getElementById("regLanguage").value;
-    const usernameRef = doc(db, "usernames", username);
+    const result = await signInWithEmailAndPassword(auth, email, password);
+    const user = result.user;
+    await reload(user);
 
-    const existingUsername = await getDoc(usernameRef);
-    if (existingUsername.exists() &&
-        existingUsername.data().uid !== auth.currentUser?.uid) {
-      throw new Error("USERNAME_TAKEN");
+    if (!user.emailVerified) {
+      await sendEmailVerification(user);
+      await signOut(auth);
+      message("البريد الإلكتروني مازال ما تأكدش. صيفطنا ليك رابط التأكيد من جديد. راجع Gmail.");
+      return;
     }
 
-    const credential = EmailAuthProvider.credential(
-      internalEmail(username), password
-    );
+    const profileRef = doc(db, "users", user.uid);
+    const profileSnap = await getDoc(profileRef);
 
-    let user = auth.currentUser;
+    if (!profileSnap.exists()) {
+      const pendingText = localStorage.getItem("pendingGmailProfile");
+      if (!pendingText) {
+        await signOut(auth);
+        throw new Error("PROFILE_NOT_FOUND");
+      }
 
-    if (user?.isAnonymous) {
-      const result = await linkWithCredential(user, credential);
-      user = result.user;
-    } else if (!user) {
-      const result = await createUserWithEmailAndPassword(
-        auth, internalEmail(username), password
-      );
-      user = result.user;
-      newlyCreatedUser = user;
-    } else {
-      throw new Error("ACCOUNT_ALREADY_SIGNED_IN");
+      const pending = JSON.parse(pendingText);
+      if (pending.uid !== user.uid) {
+        await signOut(auth);
+        throw new Error("PROFILE_NOT_FOUND");
+      }
+
+      const usernameRef = doc(db, "usernames", pending.username);
+      const publicRef = doc(db, "publicProfiles", user.uid);
+
+      await runTransaction(db, async transaction => {
+        const usernameSnap = await transaction.get(usernameRef);
+        if (usernameSnap.exists() && usernameSnap.data().uid !== user.uid) {
+          throw new Error("USERNAME_TAKEN");
+        }
+
+        const profile = {
+          name: pending.name,
+          username: pending.username,
+          phone: pending.phone || "",
+          language: pending.language
+        };
+
+        transaction.set(profileRef, profile);
+        transaction.set(publicRef, profile);
+        transaction.set(usernameRef, { uid: user.uid });
+      });
+
+      localStorage.removeItem("pendingGmailProfile");
     }
-
-    const uid = user.uid;
-    const userRef = doc(db, "users", uid);
-    const profileRef = doc(db, "publicProfiles", uid);
-
-    await runTransaction(db, async transaction => {
-      const usernameSnap = await transaction.get(usernameRef);
-
-      if (usernameSnap.exists() && usernameSnap.data().uid !== uid) {
-        throw new Error("USERNAME_TAKEN");
-      }
-
-      const profile = { name, username, phone, language };
-      transaction.set(userRef, profile);
-      transaction.set(profileRef, profile);
-      if (!usernameSnap.exists()) {
-        transaction.set(usernameRef, { uid });
-      }
-    });
 
     screen.style.display = "none";
-    message("مرحبا بك " + name + "، تم إنشاء حسابك بنجاح.");
+    message("مرحبا بك، تم تسجيل الدخول بنجاح.");
 
   } catch (error) {
     console.error("Authentication:", error);
 
-    if (newlyCreatedUser) {
-      try { await deleteUser(newlyCreatedUser); } catch (_) {}
-    }
-
     if (error.message === "USERNAME_TAKEN") {
       message("اسم المستخدم مستعمل من قبل. اختار اسماً آخر.");
-    } else if (error.message === "USER_NOT_FOUND") {
-      message("اسم المستخدم غير موجود.");
+    } else if (error.message === "PROFILE_NOT_FOUND") {
+      message("ما لقيناش الملف الشخصي المرتبط بهذا الحساب.");
     } else if (error.code === "auth/operation-not-allowed") {
-      message("خاص تفعيل تسجيل الدخول بالبريد الإلكتروني وكلمة المرور في Firebase.");
+      message("فعّل Email/Password من Firebase Authentication.");
     } else if (error.code === "auth/email-already-in-use") {
-      message("هاد الحساب موجود من قبل. استعمل تسجيل الدخول.");
+      message("هاد Gmail مسجل من قبل. استعمل تسجيل الدخول.");
     } else if (error.code === "auth/invalid-credential" ||
                error.code === "auth/wrong-password" ||
                error.code === "auth/user-not-found") {
-      message("اسم المستخدم أو كلمة المرور غير صحيحة.");
+      message("Gmail أو كلمة المرور غير صحيحة.");
     } else if (error.code === "auth/weak-password") {
-      message("كلمة المرور ضعيفة. استعمل 8 أحرف على الأقل.");
+      message("كلمة المرور ضعيفة.");
     } else {
       message("تعذر إتمام العملية: " + (error.code || error.message));
     }
   } finally {
     registrationInProgress = false;
     submit.disabled = false;
-    submit.textContent = window.authLoginMode
-      ? "تسجيل الدخول" : "إنشاء الحساب";
+    submit.textContent = window.authLoginMode ? "تسجيل الدخول" : "إنشاء الحساب";
   }
 }, true);
 

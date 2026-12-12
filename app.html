@@ -560,6 +560,11 @@ nav button:hover {
       autocomplete="username" dir="ltr">
 
 
+    <label class="reg-label" for="regEmail">البريد الإلكتروني Gmail</label>
+    <input class="reg-input" id="regEmail" type="email"
+      required maxlength="254" placeholder="example@gmail.com"
+      autocomplete="email" dir="ltr">
+
     <label class="reg-label" for="regPassword">كلمة المرور</label>
     <input class="reg-input" id="regPassword" type="password"
       required minlength="8" autocomplete="new-password"
@@ -575,8 +580,7 @@ nav button:hover {
         <option value="+44">🇬🇧 +44</option>
         <option value="+971">🇦🇪 +971</option>
       </select>
-      <input class="reg-input" id="regPhone" type="tel"
-        required maxlength="18" placeholder="رقم الهاتف">
+      <input class="reg-input" id="regPhone" type="tel" maxlength="18" placeholder="رقم الهاتف">
     </div>
 
     <label class="reg-label" for="regLanguage">اللغة</label>
@@ -602,42 +606,9 @@ nav button:hover {
     </button>
 
     <div class="reg-note">
-      التسجيل باسم المستخدم وكلمة المرور، بلا SMS وبلا Google. رقم الهاتف الذي تدخله سيظهر في ملفك
-      الشخصي ليتمكن المستخدمون من تبادله معك. الرقم غير موثّق.
+      التسجيل والدخول عبر Gmail مع تأكيد البريد الإلكتروني، بلا SMS.
     </div>
   </form>
-</div>
-
-<div id="verificationScreen">
-  <img id="verification-hacker-photo" src="hacker.jpg"
-       alt="صورة الهكر"
-       style="width:105px;height:105px;object-fit:cover;border:3px solid #d6ad55;border-radius:50%;margin:12px auto;box-shadow:0 0 22px #00ff9977,0 0 15px #d6ad5588">
-
-  <div class="verify-quote">
-    الرحمة في ساحة الحرب... خيانة
-    <small>Mercy on the battlefield... is betrayal.</small>
-  </div>
-
-  <div class="verify-title">تأكيد رقم الهاتف</div>
-  <div class="verify-description">أدخل رمز التحقق المرسل إلى هاتفك</div>
-  <div class="verify-phone" id="verifyPhoneLabel"></div>
-
-  <div class="verify-card">
-    <div class="verify-codes" dir="ltr">
-      <input class="verify-code" maxlength="1" inputmode="numeric" autocomplete="one-time-code" aria-label="الرقم الأول">
-      <input class="verify-code" maxlength="1" inputmode="numeric" aria-label="الرقم الثاني">
-      <input class="verify-code" maxlength="1" inputmode="numeric" aria-label="الرقم الثالث">
-      <input class="verify-code" maxlength="1" inputmode="numeric" aria-label="الرقم الرابع">
-      <input class="verify-code" maxlength="1" inputmode="numeric" aria-label="الرقم الخامس">
-      <input class="verify-code" maxlength="1" inputmode="numeric" aria-label="الرقم السادس">
-    </div>
-
-    <button id="verifyConfirmButton" type="button">تأكيد الرمز وإنشاء الحساب</button>
-    <div class="verify-countdown" id="verifyCountdown">يمكنك طلب رمز جديد بعد 00:30</div>
-    <button id="verifyResendButton" type="button" disabled>إعادة إرسال الرمز</button>
-    <button id="verifyChangePhoneButton" type="button">تغيير رقم الهاتف</button>
-    <div id="verify-recaptcha-container"></div>
-  </div>
 </div>
 
 <script>
@@ -662,7 +633,7 @@ nav button:hover {
     document.querySelector('.reg-check').style.display = loginMode ? 'none' : '';
 
     document.getElementById('regName').required = !loginMode;
-    document.getElementById('regPhone').required = !loginMode;
+    document.getElementById('regPhone').required = false;
     terms.required = !loginMode;
 
     document.getElementById('regPassword').autocomplete =
@@ -679,11 +650,12 @@ nav button:hover {
   function checkForm(){
     const username = document.getElementById('regUsername').value.trim();
     const password = document.getElementById('regPassword').value;
+    const email = document.getElementById('regEmail').value.trim();
     const valid = username.length >= 3 &&
+      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) &&
       password.length >= 8 &&
       (loginMode || (
         terms.checked &&
-        document.getElementById('regPhone').value.trim() &&
         document.getElementById('regName').value.trim().length >= 2
       ));
     submit.disabled = !valid;
